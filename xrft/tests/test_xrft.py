@@ -706,6 +706,51 @@ def test_one_sided_segment_power(segment_length, spectrum):
     npt.assert_allclose(ps.sum("freq_time").compute(), expected)
 
 
+@pytest.mark.parametrize("spectrum", [xrft.power_spectrum, xrft.cross_spectrum])
+def test_segment_power_with_independently_chunked_coordinate(spectrum):
+    t = np.arange(10)
+    signal = np.cos(2 * np.pi * 2 * t / 5)
+    da = xr.DataArray(
+        np.tile(signal, (4, 1)), dims=("sensor", "time"), coords={"time": t}
+    ).chunk({"sensor": 2, "time": 5})
+    da = da.assign_coords(sensor_id=("sensor", dsar.arange(4, chunks=4)))
+    args = (da,) if spectrum is xrft.power_spectrum else (da, 2 * da)
+    ps = spectrum(
+        *args, dim="time", real_dim="time", chunks_to_segments=True, scaling="spectrum"
+    )
+    assert ps.dims == ("sensor", "time_segment", "freq_time")
+    expected = 0.5 if spectrum is xrft.power_spectrum else 1.0
+    npt.assert_allclose(ps.compute(), np.tile([0, 0, expected], (4, 2, 1)), atol=1e-14)
+
+
+@pytest.mark.parametrize("spectrum", [xrft.power_spectrum, xrft.cross_spectrum])
+@pytest.mark.parametrize("real_dim", ["time", "segment_time"])
+def test_segment_power_with_shared_dimension_suffix(spectrum, real_dim):
+    t = np.arange(10)
+    signal = np.cos(2 * np.pi * 2 * t / 5)
+    lead = "lead_" + real_dim
+    da = xr.DataArray(
+        np.tile(signal, (4, 1)),
+        dims=(lead, real_dim),
+        coords={lead: np.arange(4), real_dim: t},
+    ).chunk({real_dim: 5})
+    args = (da,) if spectrum is xrft.power_spectrum else (da, 2 * da)
+    ps = spectrum(*args, real_dim=real_dim, chunks_to_segments=True, scaling="spectrum")
+    expected = np.zeros((1, 4, 2, 3))
+    expected[0, 0, :, 2] = 0.5 if spectrum is xrft.power_spectrum else 1.0
+    npt.assert_allclose(ps.compute(), expected, atol=1e-14)
+
+
+def test_one_sided_power_untouched_integer_axis():
+    t = np.arange(6)
+    da = xr.DataArray(
+        np.tile((-1.0) ** t, (3, 1)), dims=(7, "time"), coords={"time": t}
+    )
+    ps = xrft.power_spectrum(da, dim="time", real_dim="time", scaling="spectrum")
+    assert ps.dims == (7, "freq_time")
+    npt.assert_allclose(ps, np.tile([0, 0, 0, 1], (3, 1)), atol=1e-14)
+
+
 @pytest.mark.parametrize("chunks_to_segments", [False, True])
 def test_parseval(chunks_to_segments):
     """Test whether the Parseval's relation is satisfied."""
