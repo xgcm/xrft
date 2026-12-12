@@ -670,12 +670,14 @@ def _psd_scaling_factor(ps, dims, scaling):
         raise ValueError("Unknown {} scaling flag".format(scaling))
 
 
-def _psd_real_dim_scaling(da, ps, real_dim, updated_dims):
+def _psd_real_dim_scaling(da, ps, real_dim, updated_dims, chunks_to_segments):
     real = next(
         d for d in updated_dims if d.endswith(real_dim)
     )  # find transformed real dimension
     f = np.full(ps.sizes[real], 2.0)
-    if len(da[real_dim]) % 2 == 0:
+    # The last bin is Nyquist only if the transformed segment has even length.
+    n = da.chunksizes[real_dim][0] if chunks_to_segments else da.sizes[real_dim]
+    if n % 2 == 0:
         f[0], f[-1] = 1.0, 1.0
     else:
         f[0] = 1.0
@@ -740,7 +742,9 @@ def power_spectrum(
     ps = np.abs(daft) ** 2
 
     if real_dim is not None:
-        ps *= _psd_real_dim_scaling(da, ps, real_dim, updated_dims)
+        ps *= _psd_real_dim_scaling(
+            da, ps, real_dim, updated_dims, kwargs.get("chunks_to_segments", False)
+        )
 
     if scaling != "false_density":  # Corresponds to density=False
         if window_correction:
@@ -825,7 +829,9 @@ def cross_spectrum(
     cs = daft1 * np.conj(daft2)
 
     if real_dim is not None:
-        cs *= _psd_real_dim_scaling(da1, cs, real_dim, updated_dims)
+        cs *= _psd_real_dim_scaling(
+            da1, cs, real_dim, updated_dims, kwargs.get("chunks_to_segments", False)
+        )
 
     if scaling != "false_density":  # Corresponds to density=False
         if window_correction:

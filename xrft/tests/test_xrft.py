@@ -690,6 +690,22 @@ class TestCrossPhase(object):
         npt.assert_almost_equal(float(offset), phase_offset)
 
 
+@pytest.mark.parametrize("segment_length", [5, 6])
+@pytest.mark.parametrize("spectrum", [xrft.power_spectrum, xrft.cross_spectrum])
+def test_one_sided_segment_power(segment_length, spectrum):
+    # Concentrate all power in the highest frequency bin. Only an even-length
+    # segment has a Nyquist bin, regardless of the total length of the series.
+    t = np.arange(2 * segment_length)
+    signal = np.cos(2 * np.pi * (segment_length // 2) * t / segment_length)
+    da = xr.DataArray(signal, dims="time", coords={"time": t}).chunk(
+        {"time": segment_length}
+    )
+    args = (da,) if spectrum is xrft.power_spectrum else (da, da)
+    ps = spectrum(*args, real_dim="time", chunks_to_segments=True, scaling="spectrum")
+    expected = (signal.reshape(2, segment_length) ** 2).mean(axis=1)
+    npt.assert_allclose(ps.sum("freq_time").compute(), expected)
+
+
 @pytest.mark.parametrize("chunks_to_segments", [False, True])
 def test_parseval(chunks_to_segments):
     """Test whether the Parseval's relation is satisfied."""
