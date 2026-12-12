@@ -113,7 +113,7 @@ def _stack_chunks(da, dim, suffix="_segment"):
     for d in da.dims:
         if d in dim:
             axis_num = da.get_axis_num(d)
-            if np.diff(da.chunks[axis_num]).sum() != 0:
+            if np.any(np.diff(da.chunks[axis_num])):
                 raise ValueError("Chunk lengths need to be the same.")
             n = len(da[d])
             chunklen = da.chunks[axis_num][0]
@@ -660,6 +660,12 @@ def _window_correction_factor(da, dim, scaling, window):
         raise ValueError("Unknown {} scaling flag".format(scaling))
 
 
+def _spectrum_dims(da, daft):
+    # Exclude only the dimensions inserted by _stack_chunks.
+    segment_dims = {d + "_segment" for d in da.dims if isinstance(d, str)}
+    return [d for d in daft.dims if d not in da.dims and d not in segment_dims]
+
+
 def _psd_scaling_factor(ps, dims, scaling):
     fs = np.prod([float(ps[d].spacing) for d in dims])
     if scaling == "density":
@@ -670,12 +676,19 @@ def _psd_scaling_factor(ps, dims, scaling):
         raise ValueError("Unknown {} scaling flag".format(scaling))
 
 
-def _psd_real_dim_scaling(da, ps, real_dim, updated_dims):
-    real = next(
-        d for d in updated_dims if d.endswith(real_dim)
-    )  # find transformed real dimension
+def _psd_real_dim_scaling(da, ps, real_dim, chunks_to_segments):
+    axis = da.get_axis_num(real_dim)
+    if chunks_to_segments:
+        # Use the data chunks, as in _stack_chunks. An auxiliary coordinate
+        # may be chunked independently on an unrelated dimension.
+        n = da.chunks[axis][0]
+        # _stack_chunks inserts the segment dimension just before its FFT axis.
+        axis = ps.get_axis_num(real_dim + "_segment") + 1
+    else:
+        n = da.sizes[real_dim]
+    real = ps.dims[axis]
     f = np.full(ps.sizes[real], 2.0)
-    if len(da[real_dim]) % 2 == 0:
+    if n % 2 == 0:
         f[0], f[-1] = 1.0, 1.0
     else:
         f[0] = 1.0
@@ -734,13 +747,13 @@ def power_spectrum(
     )  # true_phase do not matter in power_spectrum
 
     daft = fft(da, dim=dim, real_dim=real_dim, **kwargs)
-    updated_dims = [
-        d for d in daft.dims if (d not in da.dims and "segment" not in d)
-    ]  # Transformed dimensions
+    updated_dims = _spectrum_dims(da, daft)
     ps = np.abs(daft) ** 2
 
     if real_dim is not None:
-        ps *= _psd_real_dim_scaling(da, ps, real_dim, updated_dims)
+        ps *= _psd_real_dim_scaling(
+            da, ps, real_dim, kwargs.get("chunks_to_segments", False)
+        )
 
     if scaling != "false_density":  # Corresponds to density=False
         if window_correction:
@@ -819,13 +832,13 @@ def cross_spectrum(
     if daft1.dims != daft2.dims:
         raise ValueError("The two datasets have different dimensions")
 
-    updated_dims = [
-        d for d in daft1.dims if (d not in da1.dims and "segment" not in d)
-    ]  # Transformed dimensions
+    updated_dims = _spectrum_dims(da1, daft1)
     cs = daft1 * np.conj(daft2)
 
     if real_dim is not None:
-        cs *= _psd_real_dim_scaling(da1, cs, real_dim, updated_dims)
+        cs *= _psd_real_dim_scaling(
+            da1, cs, real_dim, kwargs.get("chunks_to_segments", False)
+        )
 
     if scaling != "false_density":  # Corresponds to density=False
         if window_correction:

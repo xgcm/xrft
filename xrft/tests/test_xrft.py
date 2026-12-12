@@ -270,6 +270,15 @@ class TestfftReal(object):
         npt.assert_almost_equal(actual_freq_y, expected_freq_y)
 
 
+def test_unequal_interior_chunks_are_not_fft_segments():
+    # The first and last chunks agree and the total divides evenly by five.
+    # Reshaping would silently combine two independently sampled segments.
+    da = xr.DataArray(np.arange(15), dims="time", coords={"time": np.arange(15)})
+    da = da.chunk({"time": (5, 2, 3, 5)})
+    with pytest.raises(ValueError, match=r"^Chunk lengths need to be the same\.$"):
+        xrft.power_spectrum(da, real_dim="time", chunks_to_segments=True)
+
+
 def test_chunks_to_segments():
     N = 32
     da = xr.DataArray(
@@ -688,6 +697,67 @@ class TestCrossPhase(object):
             np.sin(phase_offset), np.cos(phase_offset)
         )  # Offset in [-pi, pi]
         npt.assert_almost_equal(float(offset), phase_offset)
+
+
+@pytest.mark.parametrize("segment_length", [5, 6])
+@pytest.mark.parametrize("spectrum", [xrft.power_spectrum, xrft.cross_spectrum])
+def test_one_sided_segment_power(segment_length, spectrum):
+    # Concentrate all power in the highest frequency bin. Only an even-length
+    # segment has a Nyquist bin, regardless of the total length of the series.
+    t = np.arange(2 * segment_length)
+    signal = np.cos(2 * np.pi * (segment_length // 2) * t / segment_length)
+    da = xr.DataArray(signal, dims="time", coords={"time": t}).chunk(
+        {"time": segment_length}
+    )
+    args = (da,) if spectrum is xrft.power_spectrum else (da, da)
+    ps = spectrum(*args, real_dim="time", chunks_to_segments=True, scaling="spectrum")
+    expected = (signal.reshape(2, segment_length) ** 2).mean(axis=1)
+    npt.assert_allclose(ps.sum("freq_time").compute(), expected)
+
+
+@pytest.mark.parametrize("spectrum", [xrft.power_spectrum, xrft.cross_spectrum])
+def test_segment_power_with_independently_chunked_coordinate(spectrum):
+    t = np.arange(10)
+    signal = np.cos(2 * np.pi * 2 * t / 5)
+    da = xr.DataArray(
+        np.tile(signal, (4, 1)), dims=("sensor", "time"), coords={"time": t}
+    ).chunk({"sensor": 2, "time": 5})
+    da = da.assign_coords(sensor_id=("sensor", dsar.arange(4, chunks=4)))
+    args = (da,) if spectrum is xrft.power_spectrum else (da, 2 * da)
+    ps = spectrum(
+        *args, dim="time", real_dim="time", chunks_to_segments=True, scaling="spectrum"
+    )
+    assert ps.dims == ("sensor", "time_segment", "freq_time")
+    expected = 0.5 if spectrum is xrft.power_spectrum else 1.0
+    npt.assert_allclose(ps.compute(), np.tile([0, 0, expected], (4, 2, 1)), atol=1e-14)
+
+
+@pytest.mark.parametrize("spectrum", [xrft.power_spectrum, xrft.cross_spectrum])
+@pytest.mark.parametrize("real_dim", ["time", "segment_time"])
+def test_segment_power_with_shared_dimension_suffix(spectrum, real_dim):
+    t = np.arange(10)
+    signal = np.cos(2 * np.pi * 2 * t / 5)
+    lead = "lead_" + real_dim
+    da = xr.DataArray(
+        np.tile(signal, (4, 1)),
+        dims=(lead, real_dim),
+        coords={lead: np.arange(4), real_dim: t},
+    ).chunk({real_dim: 5})
+    args = (da,) if spectrum is xrft.power_spectrum else (da, 2 * da)
+    ps = spectrum(*args, real_dim=real_dim, chunks_to_segments=True, scaling="spectrum")
+    expected = np.zeros((1, 4, 2, 3))
+    expected[0, 0, :, 2] = 0.5 if spectrum is xrft.power_spectrum else 1.0
+    npt.assert_allclose(ps.compute(), expected, atol=1e-14)
+
+
+def test_one_sided_power_untouched_integer_axis():
+    t = np.arange(6)
+    da = xr.DataArray(
+        np.tile((-1.0) ** t, (3, 1)), dims=(7, "time"), coords={"time": t}
+    )
+    ps = xrft.power_spectrum(da, dim="time", real_dim="time", scaling="spectrum")
+    assert ps.dims == (7, "freq_time")
+    npt.assert_allclose(ps, np.tile([0, 0, 0, 1], (3, 1)), atol=1e-14)
 
 
 @pytest.mark.parametrize("chunks_to_segments", [False, True])
