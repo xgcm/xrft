@@ -270,6 +270,15 @@ class TestfftReal(object):
         npt.assert_almost_equal(actual_freq_y, expected_freq_y)
 
 
+def test_unequal_interior_chunks_are_not_fft_segments():
+    # The first and last chunks agree and the total divides evenly by five.
+    # Reshaping would silently combine two independently sampled segments.
+    da = xr.DataArray(np.arange(15), dims="time", coords={"time": np.arange(15)})
+    da = da.chunk({"time": (5, 2, 3, 5)})
+    with pytest.raises(ValueError, match=r"^Chunk lengths need to be the same\.$"):
+        xrft.power_spectrum(da, real_dim="time", chunks_to_segments=True)
+
+
 def test_chunks_to_segments():
     N = 32
     da = xr.DataArray(

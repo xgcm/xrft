@@ -113,7 +113,7 @@ def _stack_chunks(da, dim, suffix="_segment"):
     for d in da.dims:
         if d in dim:
             axis_num = da.get_axis_num(d)
-            if np.diff(da.chunks[axis_num]).sum() != 0:
+            if np.any(np.diff(da.chunks[axis_num])):
                 raise ValueError("Chunk lengths need to be the same.")
             n = len(da[d])
             chunklen = da.chunks[axis_num][0]
