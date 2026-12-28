@@ -59,11 +59,34 @@ def test_pad_coordinates_invalid(sample_da_2d):
     """
     Test if pad_coordinates raises error after unevenly spaced coords
     """
-    x = sample_da_2d.coords["x"].values
+    x = sample_da_2d.coords["x"].values.copy()
     x[3] += 0.1
     sample_da_2d = sample_da_2d.assign_coords({"x": x})
     with pytest.raises(ValueError):
         _pad_coordinates(sample_da_2d.coords, pad_width={"x": 2})
+
+
+@pytest.mark.parametrize(
+    "mode, kwargs",
+    [
+        ("constant", {}),
+        ("constant", {"constant_values": 5}),
+        ("linear_ramp", {"end_values": 2}),
+        ("edge", {}),
+        ("reflect", {}),
+        ("symmetric", {"reflect_type": "odd"}),
+        ("wrap", {}),
+        ("minimum", {}),
+        ("maximum", {}),
+        ("median", {}),
+        ("mean", {"stat_length": 2}),
+    ],
+)
+def test_pad_modes(sample_da_2d, mode, kwargs):
+    padded = pad(sample_da_2d, x=2, mode=mode, **kwargs)
+    expected = np.pad(sample_da_2d.values, ((0, 0), (2, 2)), mode=mode, **kwargs)
+    npt.assert_allclose(padded.values, expected)
+    npt.assert_allclose(padded.x, np.arange(-2, 13))
 
 
 def test_pad_with_kwargs(sample_da_2d):
