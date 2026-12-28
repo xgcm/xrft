@@ -163,7 +163,7 @@ def pad(
         pad_width,
         mode,
         stat_length,
-        constant_values,
+        constant_values if mode == "constant" else None,
         end_values,
         reflect_type,
     )
